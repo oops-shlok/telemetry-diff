@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from telemetry_diff.record import RecordError, record
 
 # Section in the recording -> (label, key that names an entry, fields to compare)
 SIGNALS = {
@@ -107,7 +110,19 @@ def report(changes: list[Change]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="telemetry-diff")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(required=True)
+
+    command = commands.add_parser("record", help="record the telemetry of a command")
+    command.add_argument("--output", type=Path, required=True, help="folder to save to")
+    command.add_argument(
+        "--protocol",
+        choices=["http/protobuf", "grpc"],
+        default="http/protobuf",
+        help="protocol your app sends telemetry with (default: %(default)s)",
+    )
+    command.add_argument("command", nargs=argparse.REMAINDER, help="-- your command")
+    command.set_defaults(run=_record)
+
     command = commands.add_parser("compare", help="compare two recordings")
     command.add_argument("old", type=Path, help="recording before the upgrade")
     command.add_argument("new", type=Path, help="recording after the upgrade")
@@ -116,10 +131,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="exit with code 1 when something may break",
     )
+    command.set_defaults(run=_compare)
+
     args = parser.parse_args(argv)
     try:
-        changes = compare(load(args.old), load(args.new))
-    except (OSError, ValueError, yaml.YAMLError) as error:
-        parser.error(str(error))
+        return args.run(args)
+    except (OSError, ValueError, yaml.YAMLError, RecordError) as error:
+        print(f"telemetry-diff: {error}", file=sys.stderr)
+        return 2
+
+
+def _record(args: argparse.Namespace) -> int:
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        raise RecordError("add the command to run after --")
+    found = record(command, args.output, args.protocol)
+    summary = ", ".join(f"{count} {name}" for name, count in found.items())
+    print(f"Saved {summary} to {args.output}")
+    return 0
+
+
+def _compare(args: argparse.Namespace) -> int:
+    changes = compare(load(args.old), load(args.new))
     print(report(changes))
     return int(args.fail_on_breaking and any(change.breaking for change in changes))
