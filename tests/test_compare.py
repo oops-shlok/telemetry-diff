@@ -111,6 +111,4 @@ def test_unreadable_recording_is_an_error(tmp_path, content):
     file = tmp_path / "bad.yaml"
     if content is not None:
         file.write_text(content)
-    with pytest.raises(SystemExit) as error:
-        main(["compare", str(file), str(file)])
-    assert error.value.code == 2
+    assert main(["compare", str(file), str(file)]) == 2
